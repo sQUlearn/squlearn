@@ -35,6 +35,7 @@ from qiskit_ibm_runtime import __version__ as ibm_runtime_version
 from qiskit_ibm_runtime.exceptions import IBMRuntimeError, RuntimeJobFailureError
 
 from qc_executor import Executor as QcExecutorFactory
+from qc_executor.base.parallel import validate_n_jobs
 
 if version.parse(pennylane_version) < version.parse("0.39.0"):
     from pennylane import QubitDevice
@@ -217,7 +218,7 @@ class Executor:
                 * A string, that specifics the simulator backend. For Qiskit this can be
                   ``"qiskit"``,``"statevector_simulator"`` or ``"qasm_simulator"``. For PennyLane
                   this can be ``"pennylane"``, ``"default.qubit"``. For Qulacs this can be
-                  ``"qulacs"``.
+                  ``"qulacs"``. For Pauli propagation use ``"pauli_propagation"``.
                 * A PennyLane device, to run the jobs with PennyLane (e.g. AWS Braket plugin
                   for PennyLane)
                 * A Qiskit backend, to run the jobs on IBM Quantum systems or simulators
@@ -253,6 +254,9 @@ class Executor:
             * ``"speed"``: Automatically selects the backend with the smallest queue using the
               mapomatic tool.
             * ``"speed_hqaa"``: Same as ``"speed"``, but uses the HQAA algorithm.
+        n_jobs (int): Worker processes for eligible local statevector batches and
+            supported expectation-value batches. ``1`` runs sequentially and ``-1``
+            uses all detected logical CPUs. Defaults to ``1``.
 
     Attributes:
     -----------
@@ -267,8 +271,8 @@ class Executor:
         is_statevector (Bool): Returns true if the backend is a statevector simulator.
         qpu_parallelization (Bool): Returns true if QPU parallelization is used.
         session (Session): The session that is used in the Executor.
-        quantum_framework (str): The framework used in the Executor (``"qiskit"`` or
-            ``"pennylane"``).
+        quantum_framework (str): The framework used in the Executor (``"qiskit"``,
+            ``"pennylane"``, ``"qulacs"`` or ``"pauli_propagation"``).
         IBMQuantum (bool): Whether the backend is an IBM Quantum backend.
         estimator (BaseEstimatorV1, BaseEstimatorV2): The Qiskit estimator primitive that is used
                                    in the Executor.
@@ -449,6 +453,7 @@ class Executor:
         seed: Union[int, None] = None,
         qpu_parallelization: Union[int, str, None] = None,
         auto_backend_mode: str = "quality",
+        n_jobs: int = 1,
     ) -> None:
         # Default values for internal variables
         self._backend = None
@@ -501,6 +506,7 @@ class Executor:
         self._max_jobs_retries = max_jobs_retries
         self._wait_restart = wait_restart
         self._qpu_parallelization = qpu_parallelization
+        self._n_jobs = validate_n_jobs(n_jobs)
         if auto_backend_mode in ["quality_hqaa", "speed_hqaa"]:
             self._auto_backend_options = {
                 "mode": auto_backend_mode.split("_")[0],
@@ -560,6 +566,8 @@ class Executor:
                     shots = self._pennylane_device.shots.total_shots
             elif execution in ["qulacs"]:
                 self._quantum_framework = "qulacs"
+            elif execution == "pauli_propagation":
+                self._quantum_framework = "pauli_propagation"
             else:
                 raise ValueError("Unknown backend string: " + execution)
             self._execution_origin = "Simulator"
@@ -675,11 +683,19 @@ class Executor:
             # was previously skipped entirely (unlike the qulacs branch below, which already
             # passes shots= at construction) - Executor("pennylane", shots=N) silently never
             # configured qc_executor's own shots at all, found while working on WP-15.
-            self._qc_executor = QcExecutorFactory.create(self._pennylane_device)
+            self._qc_executor = QcExecutorFactory.create(self._pennylane_device, n_jobs=n_jobs)
             self._qc_executor.shots = shots
         elif self.quantum_framework == "qulacs":
             self._qc_executor = QcExecutorFactory.create(
-                "qulacs", shots=shots, seed=self._set_seed_for_primitive
+                "qulacs", shots=shots, seed=self._set_seed_for_primitive, n_jobs=n_jobs
+            )
+        elif self.quantum_framework == "pauli_propagation":
+            if shots is not None:
+                raise ValueError("Pauli propagation in sQUlearn supports exact execution only.")
+            if self.qpu_parallelization:
+                raise ValueError("QPU parallelization is not supported for Pauli propagation.")
+            self._qc_executor = QcExecutorFactory.create(
+                "pauli_propagation", seed=self._set_seed_for_primitive, n_jobs=n_jobs
             )
         else:
             raise RuntimeError("Unknown quantum framework!")
@@ -732,7 +748,11 @@ class Executor:
         backends. It must be omitted for an injected primitive or
         Session, which qc_executor only accepts with the default "job" mode.
         """
-        kwargs = {"shots": shots, "primitive_wrapper": self._decorate_primitive}
+        kwargs = {
+            "shots": shots,
+            "primitive_wrapper": self._decorate_primitive,
+            "n_jobs": self._n_jobs,
+        }
         if not isinstance(
             target, (BaseEstimatorV1, BaseSamplerV1, BaseEstimatorV2, BaseSamplerV2, Session)
         ):
@@ -822,7 +842,7 @@ class Executor:
             return self._backend
         elif self.quantum_framework == "pennylane":
             return self._pennylane_device
-        elif self.quantum_framework == "qulacs":
+        elif self.quantum_framework in ("qulacs", "pauli_propagation"):
             return None
         else:
             raise RuntimeError("Unknown quantum framework!")
@@ -847,7 +867,7 @@ class Executor:
                     "lightning.gpu",
                 ]
             )
-        elif self.quantum_framework == "qulacs":
+        elif self.quantum_framework in ("qulacs", "pauli_propagation"):
             return False
         else:
             raise RuntimeError("Unknown quantum framework!")
@@ -1463,7 +1483,7 @@ class Executor:
         """Evaluate the expectation value of *observable* on *circuit*
         directly through the underlying ``qc_executor`` instance - the
         native execution path used by ``LowLevelQNN``. Supported for
-        ``quantum_framework in ("qiskit", "pennylane", "qulacs")``.
+        ``quantum_framework in ("qiskit", "pennylane", "qulacs", "pauli_propagation")``.
         """
         return self._qc_executor.expectation_value(circuit, observable, **parameters)
 
@@ -1494,6 +1514,8 @@ class Executor:
         Args:
             num_shots (int or None): Number of shots that are set
         """
+        if self.quantum_framework == "pauli_propagation" and num_shots not in (None, 0):
+            raise ValueError("Pauli propagation in sQUlearn supports exact execution only.")
         self._shots = num_shots
 
         self._logger.info("Set shots to %s", num_shots)
@@ -1512,7 +1534,7 @@ class Executor:
             if self._qc_executor is not None:
                 self._qc_executor.shots = None
 
-        elif self.quantum_framework == "pennylane":
+        elif self.quantum_framework in ("pennylane", "pauli_propagation"):
 
             if self._qc_executor is not None:
                 self._qc_executor.shots = self._shots
@@ -1555,7 +1577,7 @@ class Executor:
             # truth rather than a hardcoded assumption of that fact.
             shots = self._qc_executor.shots if self._qc_executor is not None else None
 
-        elif self.quantum_framework == "pennylane":
+        elif self.quantum_framework in ("pennylane", "pauli_propagation"):
 
             shots = self._qc_executor.shots if self._qc_executor is not None else None
 
@@ -1900,7 +1922,7 @@ class Executor:
                     "lightning.gpu",
                 ]
             )
-        elif self.quantum_framework == "qulacs":
+        elif self.quantum_framework in ("qulacs", "pauli_propagation"):
             return True
         else:
             raise RuntimeError("Unknown quantum framework!")

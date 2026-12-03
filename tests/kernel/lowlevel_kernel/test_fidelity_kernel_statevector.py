@@ -136,13 +136,11 @@ class TestFidelityKernelStatevector:
 
     def test_evaluate_kernel_sv_symmetric_and_non_symmetric_simple_overlaps(self):
         """
-        Test evaluate_kernel_sv with a simple cached_execution that returns orthonormal statevectors,
+        Test evaluate_kernel_sv with an executor returning orthonormal statevectors,
         so overlaps are 0 for different states and 1 for same states. Check symmetric handling and
         evaluate_duplicates behavior.
 
-        PennyLane and Qulacs share the exact same evaluate_kernel_sv code path since WP-15
-        (both go through the same _cached_execution closure, one call per sample) - this test
-        and test_evaluate_kernel_sv_qulacs_no_parameter_vector below are deliberately parallel.
+        PennyLane and Qulacs share the same batched evaluation path.
         """
         k = object.__new__(FidelityKernelStatevector)
         k._num_features = 2
@@ -154,13 +152,10 @@ class TestFidelityKernelStatevector:
         sv1 = np.array([1.0 + 0j, 0.0 + 0j])
         sv2 = np.array([0.0 + 0j, 1.0 + 0j])
 
-        # cached_execution is called once per sample with that sample's features as a tuple.
-        def cached_exec(x_tuple):
-            if abs(x_tuple[0] - 0.1) < 1e-12:
-                return sv1
-            return sv2
-
-        k._cached_execution = cached_exec
+        k._native_circuit = "circ"
+        exec_mock.statevector.side_effect = lambda circuit, x: np.array(
+            [sv1 if abs(row[0] - 0.1) < 1e-12 else sv2 for row in x]
+        )
 
         x = np.array([[0.1, 0.2], [0.3, 0.4]])
         # symmetric case: x == y
@@ -201,8 +196,7 @@ class TestFidelityKernelStatevector:
 
     def test_evaluate_kernel_sv_qulacs_no_parameter_vector(self):
         """
-        Test the qulacs statevector branch when no parameter_vector is present:
-        cached_execution should be called once per sample with tuple(x_i) and return a statevector.
+        Test batched Qulacs statevectors without trainable parameters.
         """
         k = object.__new__(FidelityKernelStatevector)
         k._num_features = 2
@@ -216,15 +210,10 @@ class TestFidelityKernelStatevector:
         sv1 = np.array([1.0 + 0j, 0.0 + 0j])
         sv2 = np.array([0.0 + 0j, 1.0 + 0j])
 
-        # cached_execution should accept a tuple (x_ values) and return the statevector for that sample
-        def cached_exec_per_sample(x_tuple):
-            # x_tuple corresponds to a single sample's features as a tuple
-            # map based on first element to return different SVs for tests
-            if abs(x_tuple[0] - 0.1) < 1e-12:
-                return sv1
-            return sv2
-
-        k._cached_execution = cached_exec_per_sample
+        k._native_circuit = "circ"
+        exec_mock.statevector.side_effect = lambda circuit, x: np.array(
+            [sv1 if abs(row[0] - 0.1) < 1e-12 else sv2 for row in x]
+        )
 
         # input x has two samples -> expect 2x2 kernel
         x = np.array([[0.1, 0.2], [0.3, 0.4]])
@@ -247,8 +236,7 @@ class TestFidelityKernelStatevector:
 
     def test_evaluate_kernel_sv_qulacs_with_parameter_vector_and_parameters(self):
         """
-        Test the qulacs statevector branch when parameter_vector is present and parameters are provided.
-        cached_execution will be called with (params_tuple, x_tuple) for every sample.
+        Test the Qulacs batch with trainable parameters.
         """
         k = object.__new__(FidelityKernelStatevector)
         k._num_features = 2
@@ -261,16 +249,13 @@ class TestFidelityKernelStatevector:
         sv1 = np.array([1.0 + 0j, 0.0 + 0j])
         sv2 = np.array([0.0 + 0j, 1.0 + 0j])
 
-        # cached_execution accepts (params_tuple, x_tuple)
-        def cached_exec_with_params(params_tuple, x_tuple):
-            # verify params passed through
-            assert tuple(params_tuple) == tuple(k._parameters)
-            # dispatch based on x_tuple to return sv1 or sv2
-            if abs(x_tuple[0] - 0.1) < 1e-12:
-                return sv1
-            return sv2
+        k._native_circuit = "circ"
 
-        k._cached_execution = cached_exec_with_params
+        def batched_exec(circuit, p, x):
+            np.testing.assert_array_equal(p, k._parameters)
+            return np.array([sv1 if abs(row[0] - 0.1) < 1e-12 else sv2 for row in x])
+
+        exec_mock.statevector.side_effect = batched_exec
 
         x = np.array([[0.1, 0.2], [0.3, 0.4]])
         k._evaluate_duplicates = "off_diagonal"

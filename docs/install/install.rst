@@ -16,7 +16,7 @@ Additionally the following python packages are necessary: ::
     networkx>=3.0,
     numpy>=2.0.0,
     pennylane>=0.42.0,
-    qc-executor>=0.2.1,
+    qc-executor[qulacs] @ git+https://github.com/flaqship/qc-executor.git@feature/batched-parallelism,
     qiskit>=2.5.2,<3.0.0,
     qiskit-aer>=0.17.0,
     qiskit-algorithms>=0.4.0,
@@ -29,6 +29,8 @@ Additionally the following python packages are necessary: ::
     qulacs>=0.6.0,
 
 The packages are automatically installed when installing sQUlearn with pip.
+The qc-executor Git dependency is temporary for this development branch; it
+must be replaced with the released version before publishing sQUlearn.
 
 Stable Release
 --------------
