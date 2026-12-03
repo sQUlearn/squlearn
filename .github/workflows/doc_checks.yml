@@ -24,5 +24,5 @@ jobs:
         - uses: sQUlearn/sphinx-action@master
           with:
             docs-folder: "docs/"
-            pre-build-command: "pip3 install .[docs]"
+            pre-build-command: "apt-get update && apt-get install -y git && pip3 install .[docs]"
             build-command: "sphinx-build -b html . _build -W --keep-going"
