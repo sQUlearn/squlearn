@@ -12,6 +12,7 @@ concurrency:
 jobs:
   doc_checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       QISKIT_SETTINGS: ${{github.workspace}}/docs/qiskit_settings.conf
       # Several wheels bundle their own libgomp; without extra static TLS the import fails on Linux.

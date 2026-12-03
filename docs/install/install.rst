@@ -26,7 +26,7 @@ Additionally the following python packages are necessary: ::
     scikit-learn>=1.4.2,
     sympy>=1.12.1,
     tqdm>=4.1.0,
-    qulacs>=0.6.0,
+    qulacs>=0.6.4.1,
 
 The packages are automatically installed when installing sQUlearn with pip.
 The qc-executor Git dependency is temporary for this development branch; it
