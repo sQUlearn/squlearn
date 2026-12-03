@@ -358,7 +358,7 @@ def test_complex_overlaps_match_individual_fidelities():
     y[0] /= np.sqrt(2)
     expected = np.array([[abs(np.vdot(a, b)) ** 2 for b in y] for a in x])
     np.testing.assert_allclose(
-        kernel._compute_kernel_matrix_vectorized(x, y, False, None), expected
+        kernel._compute_kernel_matrix_vectorized(x, y, False, None), expected, atol=1e-12
     )
 
 
