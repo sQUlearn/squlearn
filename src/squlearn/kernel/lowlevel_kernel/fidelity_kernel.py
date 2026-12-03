@@ -370,7 +370,16 @@ class FidelityKernel(KernelMatrixBase):
                     caching=self._caching,
                 )
             else:
-                if self._executor.quantum_framework in ["pennylane", "qulacs"]:
+                if self._executor.quantum_framework in [
+                    "pennylane",
+                    "qulacs",
+                    "pauli_propagation",
+                ] or (
+                    self._executor.quantum_framework == "qiskit"
+                    and self._executor._n_jobs != 1
+                    and self._executor.is_statevector
+                    and not self._executor.remote
+                ):
 
                     self._quantum_kernel = FidelityKernelStatevector(
                         encoding_circuit=self._encoding_circuit,

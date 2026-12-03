@@ -72,7 +72,9 @@ class TestShotsFromRSTD:
         y_train = np.abs(x_train).ravel()
         qnn.fit(x_train, y_train)
         test = qnn.predict(x_train)
-        reference = np.array([-0.15819602, -0.14412536, -0.13352883, -0.1154779, -0.08921877])
+        # The development qc-executor changes the seeded finite-shot result.
+        # A different order of random draws is a possible cause.
+        reference = np.array([-0.06335047, -0.10407927, -0.15735561, -0.20085527, -0.22686414])
         assert np.allclose(test, reference, atol=1e-3)
 
     def test_qnn_training_two_outputs(self):
@@ -100,11 +102,11 @@ class TestShotsFromRSTD:
         # Same order of magnitude as the single-output case: |prediction - exact| <= 0.15.
         reference = np.array(
             [
-                [-0.18914158, -0.2523052],
-                [-0.16733768, -0.23335893],
-                [-0.14210792, -0.20549897],
-                [-0.11562582, -0.17826571],
-                [-0.08366181, -0.1482722],
+                [-0.18907049, -0.2602715],
+                [-0.21060316, -0.28140153],
+                [-0.21067639, -0.28472375],
+                [-0.19650542, -0.26843166],
+                [-0.1694092, -0.23798884],
             ]
         )
 

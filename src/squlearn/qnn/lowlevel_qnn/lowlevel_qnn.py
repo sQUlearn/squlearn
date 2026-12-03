@@ -20,14 +20,16 @@ from .evaluation_classes import eval_var, eval_dvardx, eval_dvardp, eval_dvardop
 
 # Frameworks for which Executor.expectation_value/expectation_value_derivatives
 # (and therefore evaluation) are available.
-_NATIVE_FRAMEWORKS = frozenset({"qiskit", "pennylane", "qulacs"})
+_NATIVE_FRAMEWORKS = frozenset({"qiskit", "pennylane", "qulacs", "pauli_propagation"})
 
 # Frameworks whose qc_executor backend cannot bind a shared "p_op" vector across a
 # List[QuantumOperatorBase] where each entry only owns a different slice of it: they require
 # the array passed under a vector-style key to match that *specific* observable's own
-# parameter count exactly, not the length of the full, shared vector. Qiskit's backend
-# handles the list natively and is left on the faster, single-call path.
-_LIST_OBSERVABLE_NEEDS_PER_OBSERVABLE_CALLS = frozenset({"pennylane", "qulacs"})
+# parameter count exactly for derivative calls, not the full shared vector.
+# Batched expectation values instead use the global parameter indices on all backends.
+_LIST_OBSERVABLE_NEEDS_PER_OBSERVABLE_CALLS = frozenset(
+    {"pennylane", "qulacs", "pauli_propagation"}
+)
 
 # Maps every native key to the observable attribute it is measured against and the
 # qc_executor derivative parameter it needs ("x"/"p"/"p_op", or None for the plain
@@ -573,6 +575,7 @@ class LowLevelQNN:
             # The other keys need it only for backends that can't bind a shared "p_op"
             # vector across list entries owning different-sized slices of it.
             or self._framework in _LIST_OBSERVABLE_NEEDS_PER_OBSERVABLE_CALLS
+            or (self._framework == "qiskit" and derivative_param is None)
         ):
             return self._compute_native_per_observable(key, parameters)
         if derivative_param is None:
@@ -590,7 +593,7 @@ class LowLevelQNN:
                 key
             )
         observable_list = getattr(self, observable_attr)
-        needs_local_p_op_slice = self._framework in _LIST_OBSERVABLE_NEEDS_PER_OBSERVABLE_CALLS
+        needs_local_p_op_slice = self._framework in ("pennylane", "qulacs")
         # Positions of "p_op" within the derivative tuple/shape (every position for a tuple
         # containing it, [0] for a bare "p_op" string or raw p_op Parameter, [] if it isn't
         # involved at all). A key like "dfdopdop" has "p_op" at *two* positions - each must be
@@ -621,7 +624,7 @@ class LowLevelQNN:
                 # *different* observable's slice entirely (see _p_op_entry_excludes_observable).
                 continue
             obs_parameters = dict(parameters)
-            if needs_local_p_op_slice:
+            if needs_local_p_op_slice and derivative_param is not None:
                 obs_parameters["p_op"] = parameters["p_op"][ioff : ioff + n]
             elif "p_op" in obs_parameters:
                 obs_parameters["p_op"] = self._p_op_prefix(obs, parameters["p_op"])
@@ -633,6 +636,8 @@ class LowLevelQNN:
                 value = self._executor.expectation_value_derivatives(
                     self._native_circuit, obs, derivative_param, **obs_parameters
                 )
+                if self._framework == "pauli_propagation":
+                    value = np.asarray(value)[ioff : ioff + n]
                 dest_shape = out[i].shape
 
                 def _local_size_and_slice(ax):
@@ -696,6 +701,21 @@ class LowLevelQNN:
             observable_attr, derivative_param = "_native_observable", self._build_derivative_arg(
                 key
             )
+        if self._framework == "pauli_propagation" and derivative_param is not None:
+            batch_key = next(name for name, value in parameters.items() if np.ndim(value) == 2)
+            return np.asarray(
+                [
+                    self._compute_native(
+                        key,
+                        {
+                            name: value[i] if name == batch_key else value
+                            for name, value in parameters.items()
+                        },
+                    )
+                    for i in range(batch_size)
+                ],
+                dtype=float,
+            ).reshape((batch_size,) + self._trailing_shape(key))
         observable = getattr(self, observable_attr)
         has_p_op = self._is_p_op_entry(derivative_param) or (
             isinstance(derivative_param, tuple)
@@ -711,6 +731,7 @@ class LowLevelQNN:
             has_p_op
             or p_op_is_batched
             or self._framework in _LIST_OBSERVABLE_NEEDS_PER_OBSERVABLE_CALLS
+            or (self._framework == "qiskit" and derivative_param is None)
         ):
             return self._compute_native_per_observable_batched(key, parameters, batch_size)
         if derivative_param is None:
@@ -764,7 +785,7 @@ class LowLevelQNN:
             ):
                 continue
             obs_parameters = dict(parameters)
-            if needs_local_p_op_slice:
+            if needs_local_p_op_slice and derivative_param is not None:
                 p_op_val = np.asarray(parameters["p_op"])
                 obs_parameters["p_op"] = (
                     p_op_val[:, ioff : ioff + n]

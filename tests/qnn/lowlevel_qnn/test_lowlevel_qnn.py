@@ -27,12 +27,15 @@ def get_values(framework):
         "f",
         "dfdp",
         "dfdx",
+        "dfdop",
         "var",
+        "dvardop",
     )
     return values
 
 
-def test_backends_consistency():
+@pytest.mark.parametrize("framework", ["pennylane", "qulacs", "pauli_propagation"])
+def test_backends_consistency(framework):
     """Tests that the plain native keys (f/dfdp/dfdx/var) agree across frameworks.
 
     Raw identity-based derivative keys (e.g. `llqnn.parameters[0]`) are intentionally
@@ -47,10 +50,10 @@ def test_backends_consistency():
     """
 
     values_qiskit = get_values("qiskit")
-    values_pennylane = get_values("pennylane")
+    values_backend = get_values(framework)
 
-    for k in ["f", "dfdp", "dfdx", "var"]:
-        assert np.allclose(values_qiskit[k], values_pennylane[k])
+    for k in ["f", "dfdp", "dfdx", "dfdop", "var", "dvardop"]:
+        assert np.allclose(values_qiskit[k], values_backend[k])
 
 
 def test_raw_derivative_key_p_op_ownership_qiskit_only():
@@ -88,7 +91,7 @@ def test_raw_derivative_key_p_op_ownership_qiskit_only():
     np.testing.assert_allclose(values[key], 0.0, atol=1e-8)
 
 
-@pytest.mark.parametrize("framework", ["pennylane", "qiskit", "qulacs"])
+@pytest.mark.parametrize("framework", ["pennylane", "qiskit", "qulacs", "pauli_propagation"])
 @pytest.mark.parametrize("n_obs", [1, 2])
 def test_multiple_output_shape_with_n_observables(framework, n_obs):
     """Regression: a list-of-one observable must produce the same shape contract
