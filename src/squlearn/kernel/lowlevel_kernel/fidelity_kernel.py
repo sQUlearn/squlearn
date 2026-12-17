@@ -376,7 +376,7 @@ class FidelityKernel(KernelMatrixBase):
                     "pauli_propagation",
                 ] or (
                     self._executor.quantum_framework == "qiskit"
-                    and self._executor._n_jobs != 1
+                    and self._executor.uses_parallel_execution
                     and self._executor.is_statevector
                     and not self._executor.remote
                 ):

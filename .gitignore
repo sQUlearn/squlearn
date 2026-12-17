@@ -163,6 +163,7 @@ cython_debug/
 
 # VSCode
 .vscode/
+*.code-workspace
 
 #Example logs
 examples/qnn/*_log.csv
