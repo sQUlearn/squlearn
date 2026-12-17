@@ -21,6 +21,7 @@ concurrency:
 jobs:
   pytest_minimal_requirements:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v5
@@ -44,8 +45,9 @@ jobs:
         run: |
           rm -rf venv_minimal
 
-  pytest_qiskit_1:
+  pytest_qiskit_2_5:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v5
@@ -55,22 +57,23 @@ jobs:
           python-version: '3.13'
       - name: Install dependencies
         run: |
-          python -m venv venv_qiskit_1
-          source venv_qiskit_1/bin/activate
+          python -m venv venv_qiskit_2_5
+          source venv_qiskit_2_5/bin/activate
           python -m pip install --upgrade pip
-          pip install . "qiskit<2"
+          pip install . "qiskit>=2.5.2,<2.6"
       - name: Test with pytest
         run: |
-          source venv_qiskit_1/bin/activate
+          source venv_qiskit_2_5/bin/activate
           pip install pytest
           pytest tests/
       - name: clean
         run: |
-          rm -rf venv_qiskit_1
+          rm -rf venv_qiskit_2_5
 
   pytest_full:
     name: Tests + Examples on ubuntu-latest with Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 120
 
     strategy:
       matrix:
@@ -108,6 +111,7 @@ jobs:
   pytest_windows:
     name: Test on windows-latest with Python ${{ matrix.python-version }}
     runs-on: windows-latest
+    timeout-minutes: 90
 
     strategy:
       matrix:
@@ -138,6 +142,7 @@ jobs:
   pytest_macos:
     name: Test on macos-latest with Python ${{ matrix.python-version }}
     runs-on: macos-latest
+    timeout-minutes: 90
 
     strategy:
       matrix:

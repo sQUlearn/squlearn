@@ -47,6 +47,20 @@ def test_executor_owns_exactly_one_qc_executor_instance():
     assert executor._qc_executor.backend is executor.backend
 
 
+def test_qulacs_worker_option_validation():
+    with pytest.raises(ValueError, match="n_jobs"):
+        Executor("qulacs", n_jobs=0)
+
+
+def test_pauli_propagation_rejects_shots_without_changing_state():
+    executor = Executor("pauli_propagation")
+    with pytest.raises(ValueError, match="exact execution only"):
+        executor.set_shots(100)
+    assert executor.shots is None
+    with pytest.raises(ValueError, match="exact execution only"):
+        Executor("pauli_propagation", shots=100)
+
+
 def test_qc_executor_rebuilds_after_set_backend():
     from qiskit_aer import Aer
 

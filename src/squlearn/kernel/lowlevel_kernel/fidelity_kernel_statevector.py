@@ -1,7 +1,6 @@
 """Fidelity Quantum Kernel class"""
 
 from typing import Union
-from functools import lru_cache
 import numpy as np
 
 from qiskit_algorithms.utils import algorithm_globals
@@ -16,7 +15,11 @@ from ...util.data_preprocessing import adjust_features
 
 class FidelityKernelStatevector:
     """
-    Fidelity Quantum Kernel implementation based on PennyLane.
+    Fidelity Quantum Kernel implementation using statevectors or PennyLane sampling.
+
+    Caching is handled at the qc-executor level when caching=True is passed to the Executor.
+    The batched statevector evaluation submits all samples in a single executor call,
+    allowing the executor's built-in result cache to work effectively.
 
     Args:
         encoding_circuit (EncodingCircuitBase): The encoding circuit.
@@ -26,7 +29,6 @@ class FidelityKernelStatevector:
             - "all": Evaluate all duplicates.
             - "off_diagonal": Evaluate only off-diagonal duplicates.
             - "none": Do not evaluate any duplicates.
-        cache_size (int): The cache size for the lru_cache.
     """
 
     def __init__(
@@ -35,17 +37,20 @@ class FidelityKernelStatevector:
         executor: Executor,
         num_features: int,
         evaluate_duplicates: str = "off_diagonal",
-        cache_size=None,
     ) -> None:
 
         self._encoding_circuit = encoding_circuit
         self._executor = executor
         self._evaluate_duplicates = evaluate_duplicates
-        self._cache_size = cache_size
         self._num_features = num_features
         self._parameters = None
 
-        if self._executor.quantum_framework not in ["pennylane", "qulacs"]:
+        if self._executor.quantum_framework not in [
+            "pennylane",
+            "qulacs",
+            "qiskit",
+            "pauli_propagation",
+        ]:
             raise NotImplementedError(
                 "FidelityKernelStatevector is not supported for this quantum framework:",
                 self._executor.quantum_framework,
@@ -63,8 +68,6 @@ class FidelityKernelStatevector:
                 self._parameter_vector = None
 
             self._native_circuit = self._encoding_circuit.get_circuit(x, self._parameter_vector)
-
-            self._build_cached_execution()
 
         else:
 
@@ -97,57 +100,6 @@ class FidelityKernelStatevector:
                     "Quantum framework not supported for FidelityKernelStatevector: "
                     f"{self._executor.quantum_framework}"
                 )
-
-    def _build_cached_execution(self) -> None:
-        """(Re)create the ``lru_cache``-wrapped circuit executor.
-
-        Only statevector kernels use a cached executor (shot-based kernels do
-        not). The closure is rebuilt from the already-constructed circuit
-        object rather than from the executor's framework, so it survives being
-        deserialized onto a different backend executor (see
-        :meth:`__getstate__`/:meth:`__setstate__`).
-        """
-        if not self._executor.is_statevector:
-            return
-
-        if getattr(self, "_native_circuit", None) is None:
-            return
-
-        @lru_cache(maxsize=self._cache_size)
-        def native_circuit_executor(*args):
-            args_numpy = [np.array(arg) for arg in args]
-            if len(args_numpy) == 0:
-                return self._executor.statevector(self._native_circuit)
-            elif len(args_numpy) == 1:
-                return self._executor.statevector(self._native_circuit, x=args_numpy[0])
-            elif len(args_numpy) == 2:
-                return self._executor.statevector(
-                    self._native_circuit, p=args_numpy[0], x=args_numpy[1]
-                )
-
-        self._cached_execution = native_circuit_executor
-
-    def __getstate__(self) -> dict:
-        """Return a picklable copy of the kernel's state.
-
-        ``self._cached_execution`` is a local closure wrapped in
-        :func:`functools.lru_cache`. Such objects are not picklable by
-        reference: pickle/cloudpickle serialize them via the wrapped function's
-        ``<locals>`` qualname
-        (``FidelityKernelStatevector._build_cached_execution.<locals>.native_circuit_executor``),
-        which cannot be resolved on load -> ``AttributeError: Can't get local
-        object ...``. It is a pure memoization cache, so we drop it here and
-        rebuild it in :meth:`__setstate__`; every other attribute (including the
-        circuit objects) is preserved unchanged.
-        """
-        state = self.__dict__.copy()
-        state.pop("_cached_execution", None)
-        return state
-
-    def __setstate__(self, state: dict) -> None:
-        """Restore the kernel and rebuild the dropped executor closure."""
-        self.__dict__.update(state)
-        self._build_cached_execution()
 
     @property
     def num_parameters(self) -> int:
@@ -299,7 +251,12 @@ class FidelityKernelStatevector:
         Function to evaluate the kernel matrix with statevector simulator using PennyLane.
 
         Evaluates the kernel matrix using the statevectors, overlap is then
-        classically calculated.
+        classically calculated using vectorized matrix operations.
+
+        Improvements:
+        - Batches statevector evaluation: submits all samples in a single executor call
+        - Vectorizes kernel matrix construction: uses matrix multiplication instead of
+          nested loops for pairwise overlap calculation
 
         Args:
             x (np.ndarray): Vector of data for which the kernel matrix is evaluated
@@ -311,75 +268,112 @@ class FidelityKernelStatevector:
         """
         shots = self._executor.shots
         self._executor.set_shots(None)
-        is_symmetric = np.array_equal(x, y)
+        try:
+            is_symmetric = np.array_equal(x, y)
+            x_inp, _ = adjust_features(x, self._num_features)
+            y_inp, _ = adjust_features(y, self._num_features)
 
-        def get_kernel_entry(x: np.ndarray, y: np.ndarray) -> float:
-            """Compute the kernel entry based on the overlap x and y."""
-            # Calculate overlap between statevector x and y
-            overlap = np.abs(np.matmul(x.conj(), y)) ** 2
-            # If shots are set, draw from the binomial distribution
-            if shots is not None and shots > 1:
-                overlap = algorithm_globals.random.binomial(n=shots, p=overlap) / shots
-            return overlap
-
-        # Convert the input data to the correct format for the lrucache
-        x_inp, _ = adjust_features(x, self._num_features)
-        y_inp, _ = adjust_features(y, self._num_features)
-
-        if self._executor.quantum_framework in ("pennylane", "qulacs"):
-
-            if self._parameter_vector is not None:
-                if self._parameters is None:
-                    raise ValueError(
-                        "Parameters have to been set with assign_parameters or as initial parameters!"
-                    )
-                x_sv = np.array(
-                    [self._cached_execution(tuple(self._parameters), tuple(x_)) for x_ in x_inp]
-                )
-                y_sv = np.array(
-                    [self._cached_execution(tuple(self._parameters), tuple(y_)) for y_ in y_inp]
-                )
+            if self._executor.quantum_framework in (
+                "pennylane",
+                "qulacs",
+                "qiskit",
+                "pauli_propagation",
+            ):
+                x_sv = self._batch_evaluate_statevectors(x_inp)
+                if is_symmetric:
+                    y_sv = x_sv
+                else:
+                    y_sv = self._batch_evaluate_statevectors(y_inp)
             else:
-                x_sv = np.array([self._cached_execution(tuple(x_)) for x_ in x_inp])
-                y_sv = np.array([self._cached_execution(tuple(y_)) for y_ in y_inp])
-        else:
-            raise RuntimeError(
-                "Quantum framework not supported for FidelityKernelStatevector: "
-                f"{self._executor.quantum_framework}"
+                raise RuntimeError(
+                    "Quantum framework not supported for FidelityKernelStatevector: "
+                    f"{self._executor.quantum_framework}"
+                )
+            return self._compute_kernel_matrix_vectorized(x_sv, y_sv, is_symmetric, shots)
+        finally:
+            self._executor.set_shots(shots)
+
+    def _batch_evaluate_statevectors(self, x_inp: np.ndarray) -> np.ndarray:
+        """
+        Evaluate statevectors for a batch of input samples in a single call.
+
+        This method submits all samples to the executor at once. Execution within
+        the batch depends on the executor backend.
+
+        When training parameters are used, they are passed as a scalar parameter
+        and the batching applies only to the data features.
+
+        Args:
+            x_inp (np.ndarray): Batch of input samples, shape (n_samples, n_features)
+
+        Returns:
+            np.ndarray: Array of statevectors, shape (n_samples, 2^n_qubits)
+        """
+        if self._parameter_vector is not None:
+            if self._parameters is None:
+                raise ValueError(
+                    "Parameters have to been set with assign_parameters or as initial parameters!"
+                )
+            # Pass training parameters as scalar, batch data as 2D array
+            statevectors = self._executor.statevector(
+                self._native_circuit, p=self._parameters, x=x_inp
             )
-
-        if len(x_sv.shape) == 1:
-            x_sv = np.array([x_sv])
-        if len(y_sv.shape) == 1:
-            y_sv = np.array([y_sv])
-
-        kernel_matrix = np.zeros((x.shape[0], y.shape[0]))
-
-        if is_symmetric:
-            # pylint: disable-next=consider-using-enumerate
-            for i in range(len(x_sv)):
-                # pylint: disable-next=consider-using-enumerate
-                for j in range(i):
-                    if np.array_equal(x_sv[i], y_sv[j]):
-                        if self._evaluate_duplicates == "none":
-                            kernel_matrix[i, j] = 1.0
-                            kernel_matrix[j, i] = 1.0
-                            continue
-                    kernel_matrix[i, j] = get_kernel_entry(x_sv[i], y_sv[j])
-                    kernel_matrix[j, i] = kernel_matrix[i, j]
         else:
-            for i, x_ in enumerate(x_sv):
-                for j, y_ in enumerate(y_sv):
-                    if np.array_equal(x_, y_):
-                        if self._evaluate_duplicates == "none":
-                            kernel_matrix[i, j] = 1.0
-                            continue
-                    kernel_matrix[i, j] = get_kernel_entry(x_, y_)
+            # Batch execute all input samples at once
+            statevectors = self._executor.statevector(self._native_circuit, x=x_inp)
 
-        if self._evaluate_duplicates in ["none", "off_diagonal"] and is_symmetric:
-            for i in range(x.shape[0]):
-                kernel_matrix[i, i] = 1.0
+        statevectors = np.asarray(statevectors)
+        if statevectors.ndim == 1:
+            statevectors = statevectors[np.newaxis, :]
+        if statevectors.ndim != 2 or statevectors.shape[0] != len(x_inp):
+            raise ValueError("Executor returned an unexpected statevector batch shape.")
+        return statevectors
 
-        self._executor.set_shots(shots)
+    def _compute_kernel_matrix_vectorized(
+        self,
+        x_sv: np.ndarray,
+        y_sv: np.ndarray,
+        is_symmetric: bool,
+        shots: Union[int, None],
+    ) -> np.ndarray:
+        """
+        Compute the fidelity kernel matrix using vectorized operations.
+
+        Instead of computing pairwise overlaps in nested loops, this method
+        uses matrix multiplication to compute all overlaps simultaneously:
+            overlaps = x_sv.conj() @ y_sv.T
+            kernel_matrix = np.abs(overlaps) ** 2
+
+        Handles the evaluate_duplicates modes and shot-based sampling.
+
+        Args:
+            x_sv (np.ndarray): Batch of statevectors, shape (n_x, 2^n_qubits)
+            y_sv (np.ndarray): Batch of statevectors, shape (n_y, 2^n_qubits)
+            is_symmetric (bool): Whether x and y are identical (symmetric case)
+            shots (int or None): Number of shots for sampling (None for exact)
+
+        Returns:
+            np.ndarray: Kernel matrix of shape (n_x, n_y)
+        """
+        kernel_matrix = np.abs(x_sv.conj() @ y_sv.T) ** 2
+        skip_sampling = np.zeros(kernel_matrix.shape, dtype=bool)
+        if self._evaluate_duplicates == "none":
+            for i, state in enumerate(x_sv):
+                skip_sampling[i] = np.all(y_sv == state, axis=1)
+        elif self._evaluate_duplicates == "off_diagonal" and is_symmetric:
+            np.fill_diagonal(skip_sampling, True)
+
+        kernel_matrix[skip_sampling] = 1.0
+        if shots is not None and shots > 0:
+            sample_mask = ~skip_sampling
+            if is_symmetric:
+                sample_mask &= np.tril(np.ones(kernel_matrix.shape, dtype=bool))
+            probabilities = np.clip(kernel_matrix[sample_mask], 0.0, 1.0)
+            kernel_matrix[sample_mask] = (
+                algorithm_globals.random.binomial(n=shots, p=probabilities) / shots
+            )
+            if is_symmetric:
+                rows, cols = np.tril_indices_from(kernel_matrix, k=-1)
+                kernel_matrix[cols, rows] = kernel_matrix[rows, cols]
 
         return kernel_matrix
