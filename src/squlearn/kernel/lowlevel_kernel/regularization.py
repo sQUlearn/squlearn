@@ -3,29 +3,36 @@ import scipy
 
 
 def thresholding_regularization(gram_matrix):
-    """
-    Thresholding regularization method of a Gram matrix (full or training kernel matrix)
-    according to this `paper <https://arxiv.org/abs/2105.02276>`_ to recover positive
-    semi-definiteness. This method only changes the negative eigenvalues of the matrix by
-    setting them to zero. This is done via a full eigenvalue decomposition, adjustment of
-    the negative eigenvalues and composition of the adjusted spectrum and the original
-    eigenvectors:
+    r"""
+    Return the symmetric positive semidefinite matrix closest to a real Gram
+    matrix estimate in Frobenius norm.
+
+    Average the estimate with its transpose to account for asymmetric noise.
+    Then apply thresholding as in equations (48)-(50) of the
+    `paper <https://arxiv.org/abs/2105.02276>`_: set negative eigenvalues
+    of the symmetric part to zero and reconstruct in its orthonormal eigenbasis.
+
+    For an input matrix :math:`A` and an orthonormal eigenbasis :math:`V`
+    of its symmetric part :math:`S`:
 
     .. math::
-        D = V^T A V
-        D'_{ij} = \text{max}\lbrace D_{ij},0 \rbrace
-        R-THR(A) = V D' V^T
 
-    This approach is equivalent to finding the positive semi-definite matrix closest to A
-    in any unitarily invariant norm.
+        \begin{aligned}
+        S &= \frac{A + A^T}{2}, \\
+        D &= V^T S V, \\
+        D'_{ij} &= \max\{D_{ij}, 0\}, \\
+        \mathrm{R\text{-}THR}(A) &= V D' V^T.
+        \end{aligned}
 
     Args:
-        gram_matrix (np.ndarray) :
-            Gram matrix.
+        gram_matrix (np.ndarray): Real, square estimate of a Gram matrix.
+
+    Returns:
+        np.ndarray: The regularized Gram matrix.
     """
-    evals, evecs = scipy.linalg.eig(gram_matrix)
-    reconstruction = evecs @ np.diag(evals.clip(min=0)) @ evecs.T
-    return np.real(reconstruction)
+    symmetric = (gram_matrix + gram_matrix.T) / 2
+    evals, evecs = scipy.linalg.eigh(symmetric)
+    return evecs @ np.diag(evals.clip(min=0)) @ evecs.T
 
 
 # deprecated regularization technique
