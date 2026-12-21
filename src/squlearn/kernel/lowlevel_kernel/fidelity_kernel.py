@@ -16,7 +16,7 @@ from qc_executor.parameters import Parameters
 
 from .kernel_matrix_base import KernelMatrixBase
 from ...encoding_circuit.encoding_circuit_base import EncodingCircuitBase
-from ...util.executor import BaseSamplerV2, Executor
+from ...util.executor import Executor
 from ...util.data_preprocessing import convert_to_float64, extract_num_features
 
 from .fidelity_kernel_expectation_value import FidelityKernelExpectationValue
@@ -461,12 +461,6 @@ class FidelityKernel(KernelMatrixBase):
                                 enforce_psd=False,
                             )
                     else:
-                        sampler = self._executor.get_sampler()
-                        if isinstance(sampler, BaseSamplerV2):
-                            raise ValueError(
-                                "Incompatible Qiskit version for Fidelity-Kernel calculation with Qiskit "
-                                "Algorithms. Please downgrade to Qiskit 1.0 or consider using PennyLane."
-                            )
                         fidelity = ComputeUncompute(sampler=self._executor.get_sampler())
                         if self._parameter_vector is None:
                             self._quantum_kernel = FidelityQuantumKernel(
