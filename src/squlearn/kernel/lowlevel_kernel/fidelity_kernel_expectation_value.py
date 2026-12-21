@@ -1,6 +1,7 @@
 """Fidelity Quantum Kernel class"""
 
 import itertools
+import warnings
 import numpy as np
 from typing import Union
 
@@ -75,24 +76,41 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
         kernel_matrix = self.evaluate_derivatives(x, y, values="K")
         return kernel_matrix
 
-    def evaluate_derivatives(
-        self, x: np.ndarray, y: np.ndarray = None, values: Union[str, tuple] = "dKdx"
-    ) -> dict:
-        """
-        Evaluates the Fidelity Kernel and its derivatives for the given data points x and y.
+    def evaluate_diag(self, x: np.ndarray) -> np.ndarray:
+        """Only the 'all' mode measures the diagonal."""
+        if self._evaluate_duplicates in ("none", "off_diagonal"):
+            return np.ones(len(x))
+        if self._evaluate_duplicates != "all":
+            raise ValueError("Invalid evaluate_duplicates option.")
+        if not len(x):
+            return np.empty(0)
+        coef = self._prepare_qnn(x)
+        if self._caching:
+            cached = self._derivative_cache.setdefault(self._cache_key(x, x, coef), {})
+            if "K" in cached:
+                return np.diag(cached["K"])
+            if "diag" in cached:
+                return cached["diag"]
 
-        Args:
-            x (np.ndarray): Data points x
-            y (np.ndarray): Data points y, if None y = x is used
-            values (Union[str, tuple]): Values to evaluate. Can be a string or a tuple of strings.
-                Possible values are:
-                ``dKdx``, ``dKdy``, ``dKdxdx``, ``dKdydy``, ``dKdxdy``, ``dKdydx``, ``dKdp``
-                and ``jacobian``.
-        Returns:
-            Dictionary with the evaluated values
+        pairs = np.hstack((x, x))
+        measured = self._qnn.evaluate(pairs, self._parameters, coef, "f")["f"]
+        diagonal = np.asarray(measured).reshape(-1)
+        if self._caching:
+            cached["diag"] = diagonal
+        return diagonal
 
-        """
+    def _cache_key(self, x, y, param_op):
+        return (
+            to_tuple(x),
+            to_tuple(y),
+            self._evaluate_duplicates,
+            to_tuple(self._parameters),
+            to_tuple(param_op),
+            self._executor.shots is None,
+        )
 
+    def _prepare_qnn(self, x: np.ndarray) -> np.ndarray:
+        """Build the overlap circuit and return the projector coefficients."""
         def P0_operator(num_qubits):
             r"""
                 Function for creating the |0><0| oberservable
@@ -109,9 +127,6 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
             """
             pauli_str = ["".join(s) for s in itertools.product("ZI", repeat=num_qubits)]
             return CustomObservable(num_qubits, pauli_str, parameterized=True)
-
-        if y is None:
-            y = x
 
         if self._parameters is None and self.num_parameters == 0:
             self._parameters = []
@@ -141,18 +156,34 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
             num_features=2 * num_features,
         )
 
+        return coef
+
+    def evaluate_derivatives(
+        self, x: np.ndarray, y: np.ndarray = None, values: Union[str, tuple] = "dKdx"
+    ) -> dict:
+        """
+        Evaluates the Fidelity Kernel and its derivatives for the given data points x and y.
+
+        Args:
+            x (np.ndarray): Data points x
+            y (np.ndarray): Data points y, if None y = x is used
+            values (Union[str, tuple]): Values to evaluate. Can be a string or a tuple of strings.
+                Possible values are:
+                ``dKdx``, ``dKdy``, ``dKdxdx``, ``dKdydy``, ``dKdxdy``, ``dKdydx``, ``dKdp``
+                and ``jacobian``.
+        Returns:
+            Dictionary with the evaluated values
+
+        """
+
+        if y is None:
+            y = x
+        num_features = x.shape[1]
+        param_op = self._prepare_qnn(x)
         param = self._parameters
-        param_op = coef
 
         if self._caching:
-            caching_tuple = (
-                to_tuple(x),
-                to_tuple(y),
-                self._evaluate_duplicates,
-                to_tuple(param),
-                to_tuple(param_op),
-                (self._executor.shots == None),
-            )
+            caching_tuple = self._cache_key(x, y, param_op)
             value_dict = self._derivative_cache.get(caching_tuple, {})
         else:
             value_dict = {}
@@ -180,10 +211,10 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
                 continue
             else:
                 if self._evaluate_duplicates != "all" and todo != "K":
-                    print(
-                        f"Warning: evaluate_duplicates is set to {self._evaluate_duplicates} but, "
-                        f"evaluate_duplicates = {self._evaluate_duplicates} is not yet supported"
-                        f"for{todo}. evaluate_duplicates='all' will be used for this evaluation."
+                    warnings.warn(
+                        f"evaluate_duplicates={self._evaluate_duplicates!r} is not supported "
+                        f"for {todo}. All pairs will be evaluated.",
+                        stacklevel=2,
                     )
                 if todo == "K":
                     if symmetric:

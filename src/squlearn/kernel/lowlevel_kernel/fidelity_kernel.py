@@ -1,5 +1,6 @@
 """Fidelity Quantum Kernel class"""
 
+import warnings
 from typing import Union
 import numpy as np
 
@@ -203,6 +204,29 @@ class FidelityKernel(KernelMatrixBase):
         if len(params) > 0:
             raise ValueError("The following parameters could not be assigned:", params)
 
+    def _prepare_evaluation(self, num_features: int) -> None:
+        """Initialize the backend and assign the current training parameters."""
+        self._initialize_kernel(num_features=num_features)
+
+        if self._parameter_vector is not None:
+            if self._parameters is None:
+                raise ValueError(
+                    "Parameters have to been set with assign_parameters or as initial parameters!"
+                )
+            self._quantum_kernel.assign_training_parameters(self._parameters)
+
+    def evaluate_diag(self, x: np.ndarray) -> np.ndarray:
+        """Evaluate only self-pairs when no matrix postprocessing is needed."""
+        if (
+            not self._use_expectation
+            or self._regularization is not None
+            or self._mit_depol_noise is not None
+        ):
+            return super().evaluate_diag(x)
+
+        self._prepare_evaluation(extract_num_features(x))
+        return self._quantum_kernel.evaluate_diag(convert_to_float64(x))
+
     def evaluate(self, x: np.ndarray, y: Union[np.ndarray, None] = None) -> np.ndarray:
         """Evaluates the fidelity kernel matrix.
 
@@ -222,18 +246,15 @@ class FidelityKernel(KernelMatrixBase):
         x = convert_to_float64(x)
         y = convert_to_float64(y)
 
-        self._initialize_kernel(num_features=num_features)
-
-        if self._parameter_vector is not None:
-            if self._parameters is None:
-                raise ValueError(
-                    "Parameters have to been set with assign_parameters or as initial parameters!"
-                )
-            self._quantum_kernel.assign_training_parameters(self._parameters)
+        self._prepare_evaluation(num_features)
         kernel_matrix = self._quantum_kernel.evaluate(x, y)
 
         if self._mit_depol_noise is not None:
-            print("WARNING: Advanced option. Do not use it within an squlearn.kernel workflow")
+            warnings.warn(
+                "Depolarizing noise mitigation is an advanced option. "
+                "Do not use it within an squlearn.kernel workflow.",
+                stacklevel=2,
+            )
             if not np.array_equal(x, y):
                 raise ValueError(
                     "Mitigating depolarizing noise works only for square matrices computed on real"

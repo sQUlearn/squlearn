@@ -103,6 +103,10 @@ class KernelMatrixBase(ABC):
         """
         raise NotImplementedError()
 
+    def evaluate_diag(self, x: np.ndarray) -> np.ndarray:
+        """Return the diagonal of the training kernel matrix."""
+        return np.diag(self.evaluate(x))
+
     def evaluate_derivatives(
         self, x: np.ndarray, y: np.ndarray = None, values: str = "K"
     ) -> np.ndarray:
