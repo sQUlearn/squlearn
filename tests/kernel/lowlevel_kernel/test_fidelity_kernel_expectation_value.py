@@ -33,6 +33,7 @@ class FakeLowLevelQNN:
         Must return dict with todo -> numpy array
         """
         # nf = number of flattened pair rows
+        self.pairs = x
         nf = x.shape[0]
 
         if todo == "f":
@@ -99,24 +100,51 @@ class TestFidelityKernelExpectationValue:
         kernel.assign_training_parameters(np.array([0.1, 0.2, 0.3, 0.4]))
         assert np.array_equal(kernel.parameters, np.array([0.1, 0.2, 0.3, 0.4]))
 
-    def test_evaluate_returns_kernel_matrix_for_all_duplicates(self):
-        x = np.array([[0.1], [0.2]])
-        fk = FidelityKernelExpectationValue(
-            encoding_circuit=make_encoding_circuit_mock(num_qubits=1),
-            executor=make_executor_mock(),
-            evaluate_duplicates="all",
-            caching=False,
+    @pytest.mark.parametrize(
+        "mode, expected_pairs, expected",
+        [
+            ("all", 6, [[11, 22, 44], [22, 33, 55], [44, 55, 66]]),
+            ("off_diagonal", 3, [[100, 11, 22], [11, 100, 33], [22, 33, 100]]),
+            ("none", 2, [[100, 11, 100], [11, 100, 22], [100, 22, 100]]),
+        ],
+    )
+    def test_symmetric_kernel(self, mode, expected_pairs, expected):
+        # The first and last samples coincide. Only "none" skips this off-diagonal pair.
+        x = np.array([[0.1], [0.2], [0.1]])
+        kernel = FidelityKernelExpectationValue(
+            make_encoding_circuit_mock(), make_executor_mock(), mode, caching=False
         )
+        result = kernel.evaluate(x, x.copy())
+        assert len(kernel._qnn.pairs) == expected_pairs
+        np.testing.assert_allclose(result, np.array(expected) / 100)
 
-        fk.encoding_circuit.num_parameters = 0
-        fk._parameters = None
+    def test_single_sample_skips_evaluation(self):
+        kernel = FidelityKernelExpectationValue(
+            make_encoding_circuit_mock(), make_executor_mock(), "off_diagonal", caching=False
+        )
+        np.testing.assert_array_equal(kernel.evaluate(np.array([[0.3]])), [[1.0]])
+        assert not hasattr(kernel._qnn, "pairs")
 
-        K = fk.evaluate(x)
+    @pytest.mark.parametrize("size", [2, 3])
+    def test_cross_kernel_keeps_all_pairs(self, size):
+        kernel = FidelityKernelExpectationValue(
+            make_encoding_circuit_mock(), make_executor_mock(), "off_diagonal", caching=False
+        )
+        x = np.array([[0.1], [0.2]])
+        y = np.arange(size).reshape(-1, 1)
+        expected = 0.11 * np.arange(1, 2 * size + 1).reshape(2, size)
+        np.testing.assert_allclose(kernel.evaluate(x, y), expected)
 
-        # FakeLowLevelQNN returns f = [0.11, 0.22, 0.33, 0.44] for nf=4
-        expected = np.array([[0.11, 0.22], [0.33, 0.44]])
-        assert K.shape == (2, 2)
-        assert np.allclose(K, expected)
+    @pytest.mark.parametrize("caching", [False, True])
+    def test_cross_kernel_preserves_duplicate_mode(self, caching):
+        kernel = FidelityKernelExpectationValue(
+            make_encoding_circuit_mock(), make_executor_mock(), "off_diagonal", caching=caching
+        )
+        x = np.array([[0.1], [0.2]])
+        before = kernel.evaluate(x)
+        assert kernel.evaluate(x, np.array([[0.3]])).shape == (2, 1)
+        assert kernel._evaluate_duplicates == "off_diagonal"
+        np.testing.assert_allclose(kernel.evaluate(x), before)
 
     def test_evaluate_derivatives_dKdp_shape_and_values(self):
         # ensure dKdp (num_parameters, n, n) shaping is correct
@@ -141,6 +169,7 @@ class TestFidelityKernelExpectationValue:
         assert isinstance(out, np.ndarray)
         assert out.shape == (fk.num_parameters, x.shape[0], x.shape[0])
 
+        self.pairs = x
         nf = x.shape[0] * x.shape[0]
         full = np.arange(1.0, nf * fk.num_parameters + 1.0).reshape(nf, fk.num_parameters)
         reshaped = full.reshape(x.shape[0], x.shape[0], fk.num_parameters)
