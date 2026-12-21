@@ -7,6 +7,7 @@ import pennylane as qml
 import pytest
 from qiskit import __version__ as qiskit_version
 from qiskit.circuit import ParameterVector, QuantumCircuit
+from qiskit.providers.jobstatus import JobStatus
 from qiskit.quantum_info import SparsePauliOp
 from qiskit_aer import Aer
 from qiskit_ibm_runtime import IBMBackend, Session
@@ -606,3 +607,35 @@ class TestExecutorCleanup:
         # collect, so executor's was the only strong reference left.
         gc.collect()
         mock_session.close.assert_called_once()
+
+
+@pytest.mark.parametrize("as_string", [True, False])
+@pytest.mark.parametrize("terminal", [JobStatus.DONE, JobStatus.ERROR, JobStatus.CANCELLED])
+def test_primitive_run_terminal_status(terminal, as_string):
+    """Stop polling at a terminal state regardless of its representation."""
+    executor = Executor("qasm_simulator", caching=False, max_jobs_retries=2)
+    job = MagicMock()
+    states = iter([JobStatus.RUNNING, terminal])
+
+    def status():
+        state = next(states, None)
+        if state is None:
+            pytest.fail("Polled a job after it reached a terminal state")
+        return state.name if as_string else state
+
+    job.status.side_effect = status
+    replacement = MagicMock()
+    replacement.status.return_value = JobStatus.DONE
+    run = MagicMock(side_effect=[job, replacement])
+
+    if terminal == JobStatus.ERROR:
+        job.result.side_effect = RuntimeError("job failed")
+        with pytest.raises(RuntimeError, match="job failed"):
+            executor._primitive_run(run, "estimator_v2")
+    elif terminal == JobStatus.CANCELLED:
+        assert executor._primitive_run(run, "estimator_v2") is replacement
+        job.result.assert_not_called()
+    else:
+        assert executor._primitive_run(run, "estimator_v2") is job
+        job.result.assert_called_once()
+    assert job.status.call_count == 2
