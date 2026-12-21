@@ -77,7 +77,17 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
         return kernel_matrix
 
     def evaluate_diag(self, x: np.ndarray) -> np.ndarray:
-        """Only the 'all' mode measures the diagonal."""
+        """Return cached or measured self-pairs in "all" mode and ones otherwise.
+
+        Args:
+            x (np.ndarray): Input samples of shape (n_samples, n_features).
+
+        Returns:
+            np.ndarray: Self-kernel values of shape (n_samples,), in input order.
+
+        Raises:
+            ValueError: Invalid duplicate mode or missing training parameters.
+        """
         if self._evaluate_duplicates in ("none", "off_diagonal"):
             return np.ones(len(x))
         if self._evaluate_duplicates != "all":
@@ -100,6 +110,17 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
         return diagonal
 
     def _cache_key(self, x, y, param_op):
+        """Identify cached results for an ordered pair of datasets.
+
+        Args:
+            x (np.ndarray): Input samples of shape (n_samples, n_features).
+            y (np.ndarray): Second dataset of shape (n_other, n_features).
+            param_op (np.ndarray): Pauli coefficients of the zero-state projector.
+
+        Returns:
+            tuple: Datasets, duplicate mode, circuit parameters, projector coefficients
+                and whether the shot count is unset.
+        """
         return (
             to_tuple(x),
             to_tuple(y),
@@ -110,20 +131,29 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
         )
 
     def _prepare_qnn(self, x: np.ndarray) -> np.ndarray:
-        """Build the overlap circuit and return the projector coefficients."""
+        """Build the overlap circuit and its zero-state projector.
+
+        Args:
+            x (np.ndarray): Input samples of shape (n_samples, n_features).
+
+        Returns:
+            np.ndarray: One coefficient per Pauli term, each equal to 2 ** (-num_qubits).
+
+        Raises:
+            ValueError: Required training parameters have not been set.
+        """
+
         def P0_operator(num_qubits):
             r"""
-                Function for creating the |0><0| oberservable
+            Construct the projector onto the all-zero state.
 
-                Creates the :math:`P_0` observable: :math:`(|0\rangle\l\angle0|)^{\otimes n}` for
-                the quantum circuit in the format of the squlearn library.
-                Note that :math:`|0\rangle\langle 0| = 0.5 \cdot (I + Z)`.
+            Each qubit contributes the factor :math:`|0\rangle\langle 0| = (I + Z)/2`.
 
             Args:
-                num_qubits (int): Number of qubits in the quantum circuit.
+                num_qubits (int): Number of qubits in the encoding circuit.
 
-            return:
-                CustomObservable: The P0 observable in the squlearn library format
+            Returns:
+                CustomObservable: Pauli terms of the parameterized projector.
             """
             pauli_str = ["".join(s) for s in itertools.product("ZI", repeat=num_qubits)]
             return CustomObservable(num_qubits, pauli_str, parameterized=True)
@@ -168,11 +198,12 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
             x (np.ndarray): Data points x
             y (np.ndarray): Data points y, if None y = x is used
             values (Union[str, tuple]): Values to evaluate. Can be a string or a tuple of strings.
-                Possible values are:
+                Possible values are ``K`` for the kernel matrix,
                 ``dKdx``, ``dKdy``, ``dKdxdx``, ``dKdydy``, ``dKdxdy``, ``dKdydx``, ``dKdp``
                 and ``jacobian``.
         Returns:
-            Dictionary with the evaluated values
+            np.ndarray or dict: A single array for a string or a dictionary of results
+                for a tuple of requested values.
 
         """
 
@@ -191,9 +222,7 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
         symmetric = np.array_equal(x, y)
         # Derivatives require ordered pairs even when the kernel is symmetric.
         if not symmetric or values != "K":
-            value_dict["x"] = np.hstack(
-                (np.repeat(x, len(y), axis=0), np.tile(y, (len(x), 1)))
-            )
+            value_dict["x"] = np.hstack((np.repeat(x, len(y), axis=0), np.tile(y, (len(x), 1))))
 
         value_dict["param"] = param  # Parameters of Quantum Kernel
         value_dict["param_op"] = param_op  # Constant coefficients for the observable P0
@@ -306,7 +335,20 @@ class FidelityKernelExpectationValue(KernelMatrixBase):
             return value_dict[values[0]]
 
     def _evaluate_symmetric_kernel(self, x, param, param_op):
-        """Measure each required pair once and copy its value to both triangles."""
+        """Measure the required lower-triangle pairs and mirror them.
+
+        Args:
+            x (np.ndarray): Input samples of shape (n_samples, n_features).
+            param (array-like): Current training parameters of the encoding circuit.
+            param_op (np.ndarray): Pauli coefficients of the zero-state projector.
+
+        Returns:
+            np.ndarray: Symmetric matrix of shape (n_samples, n_samples). Pairs skipped
+                by the duplicate policy have value one.
+
+        Raises:
+            ValueError: The duplicate evaluation mode is invalid.
+        """
         mode = self._evaluate_duplicates
         if mode not in ("all", "off_diagonal", "none"):
             raise ValueError(

@@ -48,7 +48,7 @@ class FakeLowLevelQNN:
             return {"dfdp": arr}
         if todo == "dfdxdx":
             # return something with the correct flattened size for jacobian path (not used deeply)
-            return {"dfdxdx": np.zeros((nf, self.num_features ** 2))}
+            return {"dfdxdx": np.zeros((nf, self.num_features**2))}
         # default: zeros
         return {todo: np.zeros(nf)}
 

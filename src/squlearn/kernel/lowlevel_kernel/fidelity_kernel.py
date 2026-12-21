@@ -205,7 +205,17 @@ class FidelityKernel(KernelMatrixBase):
             raise ValueError("The following parameters could not be assigned:", params)
 
     def _prepare_evaluation(self, num_features: int) -> None:
-        """Initialize the backend and assign the current training parameters."""
+        """Initialize the backend and assign the current training parameters.
+
+        Args:
+            num_features (int): Number of features per input sample.
+
+        Returns:
+            None: Updates the underlying kernel in place.
+
+        Raises:
+            ValueError: The circuit requires training parameters but none are set.
+        """
         self._initialize_kernel(num_features=num_features)
 
         if self._parameter_vector is not None:
@@ -216,7 +226,17 @@ class FidelityKernel(KernelMatrixBase):
             self._quantum_kernel.assign_training_parameters(self._parameters)
 
     def evaluate_diag(self, x: np.ndarray) -> np.ndarray:
-        """Evaluate only self-pairs when no matrix postprocessing is needed."""
+        """Evaluate the fidelity kernel diagonal.
+
+        The expectation path evaluates only self-pairs unless regularization or noise
+        mitigation requires the full matrix. Other backends use the full matrix.
+
+        Args:
+            x (np.ndarray): Input samples of shape (n_samples, n_features).
+
+        Returns:
+            np.ndarray: Self-kernel values of shape (n_samples,), in input order.
+        """
         if (
             not self._use_expectation
             or self._regularization is not None
