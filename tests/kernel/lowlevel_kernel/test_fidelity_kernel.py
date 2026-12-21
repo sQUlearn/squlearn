@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 from qiskit.quantum_info import Statevector
+from qiskit_aer import AerSimulator
 
 from squlearn.encoding_circuit import LayeredEncodingCircuit
 from squlearn.kernel.lowlevel_kernel import FidelityKernel
@@ -290,3 +291,16 @@ class TestFidelityKernel:
         K_impl = kernel.evaluate(X)
 
         assert np.allclose(K_impl, K_expected, atol=1e-12)
+
+
+def test_default_fidelity_kernel_with_v2_sampler():
+    """Evaluate orthogonal states on shot-based Aer using the default fidelity path."""
+    circuit = LayeredEncodingCircuit(num_qubits=1, num_features=1)
+    circuit.Ry("x")
+    executor = Executor(AerSimulator(), shots=1024, seed=0)
+    kernel = FidelityKernel(circuit, executor)
+
+    # Ry(0) and Ry(pi) prepare |0> and |1>, so their overlap is zero even at finite shots.
+    result = kernel.evaluate(np.array([[0.0], [np.pi]]))
+
+    np.testing.assert_allclose(result, np.eye(2), atol=1e-12)
