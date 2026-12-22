@@ -1,7 +1,9 @@
+import inspect
 import numpy as np
 import pytest
 from qiskit.quantum_info import Statevector
 from qiskit_aer import AerSimulator
+from sklearn.base import clone
 
 from squlearn.encoding_circuit import LayeredEncodingCircuit
 from squlearn.kernel.lowlevel_kernel import FidelityKernel
@@ -304,3 +306,50 @@ def test_default_fidelity_kernel_with_v2_sampler():
     result = kernel.evaluate(np.array([[0.0], [np.pi]]))
 
     np.testing.assert_allclose(result, np.eye(2), atol=1e-12)
+
+
+def test_clone_preserves_fidelity_configuration():
+    """Expose all constructor arguments even before the circuit is initialized."""
+    circuit = LayeredEncodingCircuit.from_string("Ry(x)", num_qubits=1, num_features=1)
+    kernel = FidelityKernel(
+        circuit, Executor(), use_expectation=True, caching=True, parameter_seed=123
+    )
+    assert set(kernel.get_params(deep=False)) == set(inspect.signature(FidelityKernel).parameters)
+    cloned = clone(kernel)
+    assert cloned.set_params(evaluate_duplicates="none") is cloned
+    params = cloned.get_params(deep=False)
+    assert params["use_expectation"] and params["caching"]
+    assert params["parameter_seed"] == 123
+    assert params["evaluate_duplicates"] == "none"
+
+
+@pytest.mark.parametrize("assigned", [False, True])
+def test_clone_preserves_explicit_parameters(assigned):
+    """Both constructor and assigned values define the starting point of a clone."""
+    circuit = LayeredEncodingCircuit.from_string("Ry(p)-Rx(x)", num_qubits=1, num_features=1)
+    params = np.array([0.6])
+    kernel = FidelityKernel(circuit, Executor(), initial_parameters=None if assigned else params)
+    if assigned:
+        kernel.assign_parameters(params)
+    cloned = clone(kernel)
+    np.testing.assert_array_equal(cloned.parameters, params)
+    assert not np.shares_memory(cloned.parameters, params)
+    x = np.array([[0.1], [1.0]])
+    np.testing.assert_allclose(cloned.evaluate(x), kernel.evaluate(x))
+
+
+def test_set_params_updates_initialization():
+    """Changing the seed regenerates automatic parameters but keeps explicit ones."""
+    circuit = LayeredEncodingCircuit.from_string("Ry(p)-Rx(x)", num_qubits=1, num_features=1)
+    kernel = FidelityKernel(circuit, Executor())
+    x = np.array([[0.1], [1.0]])
+    kernel.evaluate(x)
+    kernel.set_params(parameter_seed=123)
+    kernel.evaluate(x)
+    np.testing.assert_allclose(kernel.parameters, circuit.generate_initial_parameters(1, seed=123))
+    params = np.array([0.6])
+    kernel.set_params(initial_parameters=params, use_expectation=True, caching=True)
+    kernel.set_params(parameter_seed=42)
+    np.testing.assert_array_equal(kernel.parameters, params)
+    kernel.set_params(initial_parameters=None)
+    assert kernel.parameters is None
