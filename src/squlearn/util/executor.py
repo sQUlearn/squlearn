@@ -982,11 +982,6 @@ class Executor:
         critical_error = False
         critical_error_message = None
 
-        if "v2" in label and self.IBMQuantum:
-            final_states = ("DONE", "CANCELLED", "ERROR")
-        else:
-            final_states = JOB_FINAL_STATES
-
         for repeat in range(self._max_jobs_retries):
             try:
                 job = None
@@ -1037,19 +1032,17 @@ class Executor:
                     critical_error = True
                     critical_error_message = RuntimeError("Failed to execute job on simulator!")
             else:
-                if not cached:
-                    status = JobStatus.QUEUED
-                    last_status = None
-                else:
-                    status = JobStatus.DONE
-                    if "v2" in label and self.IBMQuantum:
-                        last_status = "DONE"
-                while status not in final_states:
+                status = JobStatus.DONE if cached else JobStatus.QUEUED
+                last_status = None
+                while status not in JOB_FINAL_STATES:
                     try:
                         status = job.status()
                         if status != last_status:
                             self._logger.info(f"Job status: {{}}".format(status))
                         last_status = status
+                        # Runtime jobs can return status names even on fake backends.
+                        if isinstance(status, str):
+                            status = JobStatus.__members__.get(status, status)
                     except Exception as e:
                         self._logger.info(
                             f"Executor failed to get job status because of unknown error!"
@@ -1064,7 +1057,7 @@ class Executor:
                         time.sleep(0.01)
 
                 # Job is completed, check if it was successful
-                if status == JobStatus.ERROR or status == "ERROR":
+                if status == JobStatus.ERROR:
                     self._logger.info(f"Failed executation of the job!")
                     if hasattr(job, "error_message"):
                         self._logger.info(f"Error message: {{}}".format(job.error_message()))

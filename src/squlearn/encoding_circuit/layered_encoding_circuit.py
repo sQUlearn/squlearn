@@ -2211,6 +2211,17 @@ class LayeredEncodingCircuit(EncodingCircuitBase):
         """Returns the parameter string"""
         return self._parameter_str
 
+    def __sklearn_clone__(self):
+        """Preserve the circuit definition when cloning with scikit-learn.
+
+        Gates and repeated layers can be added after construction, so constructor
+        parameters alone cannot reconstruct the circuit.
+
+        Returns:
+            LayeredEncodingCircuit: An independent copy of the circuit and its layers.
+        """
+        return copy.deepcopy(self)
+
     def get_params(self, deep: bool = True) -> dict:
         params = {
             "num_qubits": self._num_qubits,

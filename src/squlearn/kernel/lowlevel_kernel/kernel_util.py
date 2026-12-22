@@ -1,6 +1,4 @@
 # kernel util
-import numpy as np
-
 from sklearn.gaussian_process.kernels import Kernel
 
 from .kernel_matrix_base import KernelMatrixBase
@@ -21,7 +19,15 @@ class CustomKernel(Kernel):
             return kernel_matrix
 
     def diag(self, X):
-        return np.diag(self.kernel_matrix.evaluate(X))
+        """Return the diagonal using the wrapped kernel’s evaluation strategy.
+
+        Args:
+            X (np.ndarray): Input samples of shape (n_samples, n_features).
+
+        Returns:
+            np.ndarray: Self-kernel values of shape (n_samples,), in input order.
+        """
+        return self.kernel_matrix.evaluate_diag(X)
 
     @property
     def requires_vector_input(self):
