@@ -16,6 +16,7 @@ from qc_executor.parameters import Parameters
 
 from .kernel_matrix_base import KernelMatrixBase
 from ...encoding_circuit.encoding_circuit_base import EncodingCircuitBase
+from ...encoding_circuit.layered_encoding_circuit import LayeredEncodingCircuit
 from ...util.executor import Executor
 from ...util.data_preprocessing import convert_to_float64, extract_num_features
 
@@ -83,6 +84,14 @@ class FidelityKernel(KernelMatrixBase):
             :math:`P_0 = |0\rangle\langle0|^{\otimes n}`.
             This is not very efficient in simulation, but allows the computation of
             derivatives of the kernel.
+        caching (bool, default=False):
+            Cache evaluations on the expectation-value path.
+
+    Notes:
+        Clones use the latest explicitly assigned parameters as starting values,
+        including values assigned by ``KernelOptimizer``. Otherwise, they use
+        ``initial_parameters`` or generate parameters from ``parameter_seed``.
+        See :ref:`Cloning a fidelity kernel <fidelity-kernel-cloning>`.
 
     References:
         [1]: `Havlicek et al., Supervised learning with quantum-enhanced feature spaces,
@@ -125,6 +134,16 @@ class FidelityKernel(KernelMatrixBase):
         self._is_initialized = False
         self._use_expectation = use_expectation
         self._caching = caching
+        self._initial_parameters = initial_parameters
+
+    def assign_parameters(self, parameters):
+        """Set the current circuit parameters and use them as starting values for clones.
+
+        Args:
+            parameters (np.ndarray): Circuit parameters in encoding circuit order.
+        """
+        super().assign_parameters(parameters)
+        self._initial_parameters = parameters
 
     def get_params(self, deep: bool = True) -> dict:
         """
@@ -134,14 +153,18 @@ class FidelityKernel(KernelMatrixBase):
             deep (bool): If True, also the parameters for
                          contained objects are returned (default=True).
 
-        Return:
-            Dictionary with hyper-parameters and values.
+        Returns:
+            dict: Constructor settings, including explicitly assigned parameters.
+                Automatically generated values are recreated using the seed.
         """
         params = super().get_params(deep=False)
         params["evaluate_duplicates"] = self._evaluate_duplicates
         params["mit_depol_noise"] = self._mit_depol_noise
         params["regularization"] = self._regularization
-        params["encoding_circuit"] = self._encoding_circuit
+        params["use_expectation"] = self._use_expectation
+        params["caching"] = self._caching
+        params["parameter_seed"] = self._parameter_seed
+        params["initial_parameters"] = self._initial_parameters
         if deep:
             params.update(self._encoding_circuit.get_params())
         return params
@@ -152,57 +175,40 @@ class FidelityKernel(KernelMatrixBase):
 
         Args:
             params: Hyper-parameters and their values, e.g. ``num_qubits=2``
+
+        Returns:
+            FidelityKernel: The updated kernel.
         """
-        num_parameters_backup = self.num_parameters
-        parameters_backup = self._parameters
+        config = self.get_params(deep=False)
+        circuit = params.get("encoding_circuit", self._encoding_circuit)
+        circuit_params = {key: value for key, value in params.items() if key not in config}
+        for key in circuit_params:
+            if key not in circuit.get_params():
+                raise ValueError(f"Invalid parameter {key!r}.")
 
-        # Check if all parameters are valid
-        valid_params = self.get_params()
-        for key in params.keys():
-            if key not in valid_params:
-                raise ValueError(
-                    f"Invalid parameter {key!r}. "
-                    f"Valid parameters are {sorted(valid_params)!r}."
-                )
+        if circuit_params:
+            circuit.set_params(**circuit_params)
+        if "evaluate_duplicates" in params:
+            params["evaluate_duplicates"] = params["evaluate_duplicates"].lower()
 
-        if "encoding_circuit" in params:
-            self._encoding_circuit = params["encoding_circuit"]
-            params.pop("encoding_circuit")
+        config.update({key: params[key] for key in params if key in config})
+        current = self._parameters
+        circuit_changed = bool(circuit_params) or "encoding_circuit" in params
+        if current is not None and circuit_changed and "initial_parameters" not in params:
+            # A replacement circuit may require a different number of parameters.
+            if isinstance(circuit, LayeredEncodingCircuit):
+                if circuit.num_features is not None:
+                    circuit._build_layered_pqc(circuit.num_features)
+                else:
+                    current = None
+            if current is None or len(current) != circuit.num_parameters:
+                config["initial_parameters"] = None
+                current = None
 
-        dict_encoding_circuit = {}
-        for key in params.keys():
-            if key in self._encoding_circuit.get_params().keys():
-                dict_encoding_circuit[key] = params[key]
-        for key in dict_encoding_circuit.keys():
-            params.pop(key)
-
-        self._encoding_circuit.set_params(**dict_encoding_circuit)
-
-        if "evaluate_duplicates" in params.keys():
-            self._evaluate_duplicates = params["evaluate_duplicates"].lower()
-            params.pop("evaluate_duplicates")
-        if "mit_depol_noise" in params.keys():
-            self._mit_depol_noise = params["mit_depol_noise"]
-            params.pop("mit_depol_noise")
-        if "regularization" in params.keys():
-            self._regularization = params["regularization"]
-            params.pop("regularization")
-
-        self.__init__(
-            self._encoding_circuit,
-            self._executor,
-            self._evaluate_duplicates,
-            self._mit_depol_noise,
-            None,
-            self._parameter_seed,
-            self._regularization,
-        )
-
-        if self.num_parameters == num_parameters_backup:
-            self._parameters = parameters_backup
-
-        if len(params) > 0:
-            raise ValueError("The following parameters could not be assigned:", params)
+        self.__init__(**config)
+        if "initial_parameters" not in params and "parameter_seed" not in params:
+            self._parameters = current
+        return self
 
     def _prepare_evaluation(self, num_features: int) -> None:
         """Initialize the backend and assign the current training parameters.
@@ -396,6 +402,11 @@ class FidelityKernel(KernelMatrixBase):
         self._quantum_framework = self._executor.quantum_framework
 
         if not self._is_initialized:
+            # Explicit parameters bypass the lazy circuit build in generate_initial_parameters.
+            if self._parameters is not None and isinstance(
+                self._encoding_circuit, LayeredEncodingCircuit
+            ):
+                self._encoding_circuit._build_layered_pqc(num_features)
             super()._initialize_kernel(num_features=num_features)
 
             # Do all the nessacary initialization logic here
