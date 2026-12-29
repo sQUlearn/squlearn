@@ -932,6 +932,16 @@ class Executor:
             estimator._observable_ids = {}
 
     @property
+    def n_jobs(self) -> int:
+        """Returns the number of parallel jobs used for local statevector batches."""
+        return self._n_jobs
+
+    @property
+    def uses_parallel_execution(self) -> bool:
+        """Returns True if this executor uses parallel execution (n_jobs > 1)."""
+        return self._n_jobs != 1
+
+    @property
     def sampler(self) -> Union[BaseSamplerV1, BaseSamplerV2]:
         """Returns the raw Qiskit sampler primitive this Executor currently
         executes through - undecorated (no retry/caching/parallelization).

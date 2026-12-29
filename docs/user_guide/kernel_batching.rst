@@ -11,6 +11,18 @@ When both datasets are identical, it reuses the same statevectors. It then
 computes all state overlaps with a NumPy matrix multiplication. This replaces
 individual cached statevector calls and Python loops over statevector pairs.
 
+Caching
+-------
+
+Result caching is handled transparently by qc-executor when ``caching=True``
+is passed to the Executor. The batched statevector evaluation submits all
+samples in a single executor call, allowing the executor's built-in result
+cache to work effectively across the entire batch. No explicit caching
+configuration is needed in FidelityKernel.
+
+Parallelization
+---------------
+
 The batch interface does not itself guarantee concurrent execution. The
 local qc-executor changes accompanying PR 106 run eligible statevector batches
 for all four backends in multiple processes when ``n_jobs`` resolves to more

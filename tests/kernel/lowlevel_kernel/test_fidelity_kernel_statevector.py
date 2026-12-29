@@ -187,9 +187,6 @@ class TestFidelityKernelStatevector:
         exec_mock.set_shots = MagicMock()
         k._executor = exec_mock
 
-        # create a cached_execution stub to satisfy calls if parameters present (not used here)
-        k._cached_execution = MagicMock(return_value=np.array([1.0 + 0j]))
-
         x = np.array([[0.1]])
         with pytest.raises(ValueError):
             k.evaluate_kernel_sv(x, x)
@@ -296,23 +293,19 @@ def _make_statevector_kernel(framework):
 
 
 @pytest.mark.parametrize("framework", ["qulacs", "pennylane"])
-def test_getstate_setstate_rebuilds_executor(framework):
-    """__getstate__ drops the unpicklable closure; __setstate__ rebuilds it.
+def test_kernel_evaluation_consistency(framework):
+    """Verify that the kernel produces consistent results across evaluations.
 
-    Exercises the mechanism directly (no pickling), so it covers pennylane too,
-    and confirms the rebuilt kernel reproduces the original kernel matrix.
+    With executor-level caching, repeated evaluations should work correctly
+    and benefit from the executor's result cache.
     """
     kernel = _make_statevector_kernel(framework)
     x = np.random.default_rng(0).random((4, 2))
-    expected = kernel.evaluate(x, x)
 
-    state = kernel.__getstate__()
-    assert "_cached_execution" not in state
+    result1 = kernel.evaluate(x, x)
+    result2 = kernel.evaluate(x, x)
 
-    restored = FidelityKernelStatevector.__new__(FidelityKernelStatevector)
-    restored.__setstate__(state)
-
-    assert "_cached_execution" in vars(restored)
-    np.testing.assert_allclose(restored.evaluate(x, x), expected)
+    np.testing.assert_allclose(result1, result2)
     if kernel._parameters is not None:
-        np.testing.assert_allclose(restored._parameters, kernel._parameters)
+        # Verify parameters are still assigned after multiple evaluations
+        assert np.any(kernel._parameters != 0.0)
