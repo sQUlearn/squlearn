@@ -16,6 +16,11 @@ authors = [
 maintainers = [
     {name = "David Kreplin", email = "david.kreplin@ipa.fraunhofer.de"},
     {name = "Moritz Willmann", email = "moritz.willmann@ipa.fraunhofer.de"},
+    {name = "Florian Wieland", email = "florian.wieland@ipa.fraunhofer.de"},
+    {name = "Dennis Kleinhans", email = "dennis.kleinhans@ipa.fraunhofer.de"},
+    {name = "Chia-Tso Lai", email = "chia-tso.lai@ipa.fraunhofer.de"},
+    {name = "Pablo Rodriguez-Onorato", email = "pablo.rodriguez-onorato@ipa.fraunhofer.de"},
+    {name = "Stefani Daniel", email = "daniel.stefani@iao.fraunhofer.de"},
 ]
 license = {file = "LICENSE.txt"}
 classifiers = [
@@ -36,7 +41,7 @@ dependencies = [
     "networkx>=3.0",
     "numpy>=2.0.0",
     "pennylane>=0.42.0",
-    "qc-executor[qulacs] @ git+https://github.com/flaqship/qc-executor.git@feature/batched-parallelism",
+    "qc-executor[qulacs]>=0.3.0",
     "qiskit>=2.5.2,<3.0.0",
     "qiskit-aer>=0.17.0",
     "qiskit-algorithms>=0.4.0",

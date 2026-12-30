@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from sklearn.base import clone
 from qc_executor import QuantumCircuit, Parameters
 
 from squlearn.encoding_circuit import LayeredEncodingCircuit, ChebyshevPQC
@@ -327,3 +328,34 @@ class TestLayeredEncodingCircuit:
         # Test that parameter_str property is read-only
         with pytest.raises(AttributeError):
             circuit.parameter_str = "test"
+
+
+def test_clone_preserves_layered_kernel():
+    """Cloning a kernel must preserve the circuit specified by its gate string."""
+    circuit = LayeredEncodingCircuit.from_string("Ry(x)-cz-Rx(x)", num_qubits=2, num_features=2)
+    x = np.array([[0.1, 0.2], [0.4, -0.3], [-0.5, 0.6]])
+    kernel = FidelityKernel(circuit, Executor("pennylane"))
+    expected = kernel.evaluate(x)
+    assert not np.allclose(expected, 1)
+    np.testing.assert_allclose(clone(kernel).evaluate(x), expected)
+
+
+def test_clone_preserves_independent_layers():
+    """Clone a circuit built from individual gates and a repeated trainable layer."""
+    circuit = LayeredEncodingCircuit(num_qubits=2, num_features=2)
+    circuit.H()
+    layer = Layer(circuit)
+    layer.Rz("x")
+    layer.Ry("p")
+    circuit.add_layer(layer, num_layers=2)
+
+    cloned = clone(circuit)
+    x = np.array([0.1, 0.2])
+    params = np.array([0.3, 0.4, 0.5, 0.6])
+    expected = circuit.get_circuit(x, params).qiskit_circuit
+    assert cloned.get_circuit(x, params).qiskit_circuit == expected
+    assert cloned.num_parameters == circuit.num_parameters == 4
+
+    cloned.X()
+    assert cloned.get_circuit(x, params).qiskit_circuit != expected
+    assert circuit.get_circuit(x, params).qiskit_circuit == expected

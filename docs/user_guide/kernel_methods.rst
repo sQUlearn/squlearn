@@ -172,6 +172,33 @@ fulfilled by PQKs. For FQKs one can attempt to restore this property using the
 :code:`mit_depol_noise` argument which can be either set to :code:`'msplit'` or :code:`'mmean'`
 as defined in Ref. [2]. By default this option is set to :code:`None`.
 
+.. _fidelity-kernel-cloning:
+
+.. rubric:: Cloning a fidelity kernel
+
+When you call ``sklearn.base.clone(kernel)`` on a ``FidelityKernel``, the clone's
+starting values depend on how you set the circuit parameters.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Parameter source
+     - Behavior of the cloned kernel
+   * - ``initial_parameters=p0``
+     - The clone starts with an independent copy of ``p0``.
+   * - ``parameter_seed=123`` without explicit parameters
+     - The clone retains the seed and generates parameters on first evaluation.
+   * - ``kernel.assign_parameters(p0)``
+     - The assigned values replace any previous starting values for future clones.
+   * - Parameters assigned by ``KernelOptimizer``
+     - Cloning the underlying kernel after optimization retains the optimized values
+       because the optimizer calls ``assign_parameters()``.
+
+For cross-validation, start each fold with a fresh kernel configuration and optimize
+on that fold's training data. Cloning a kernel optimized on the full dataset would
+carry information from the validation folds into training.
+
 
 Projected Quantum Kernel (PQK) via :class:`ProjectedQuantumKernel`
 ##################################################################

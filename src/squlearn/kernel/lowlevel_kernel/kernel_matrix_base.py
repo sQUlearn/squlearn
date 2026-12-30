@@ -103,6 +103,19 @@ class KernelMatrixBase(ABC):
         """
         raise NotImplementedError()
 
+    def evaluate_diag(self, x: np.ndarray) -> np.ndarray:
+        """Return the diagonal of the full kernel matrix.
+
+        Subclasses can override this method to avoid evaluating off-diagonal entries.
+
+        Args:
+            x (np.ndarray): Input samples of shape (n_samples, n_features).
+
+        Returns:
+            np.ndarray: Self-kernel values of shape (n_samples,), in input order.
+        """
+        return np.diag(self.evaluate(x))
+
     def evaluate_derivatives(
         self, x: np.ndarray, y: np.ndarray = None, values: str = "K"
     ) -> np.ndarray:
